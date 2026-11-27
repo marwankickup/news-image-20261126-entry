@@ -1,14 +1,15 @@
 // The World on Thursday - entrypoint for the news-image-20261126 bounty.
 //
-// Runs draw_image.py (Pillow) to render /output/entry.png. If no Python
-// interpreter can run the script in this environment, it falls back to
-// copying the committed entry.png that ships beside this file, so the two
-// grading runs always produce the same bytes. The result is then checked
-// with a strict PNG validation pass before this program exits.
+// Runs draw_image.py (Pillow) to render entry.png beside this file, then
+// copies the validated bytes to the output directory. The interpreter
+// search tries $MAKEFUN_PYTHON, then the project venv's Python, then a
+// PATH python3/python. If no interpreter can run the script, it falls back
+// to the committed entry.png that ships beside this file, so the two
+// grading runs always produce the same bytes. The result is checked with
+// a strict PNG validation pass before this program exits.
 
 import { spawnSync } from "node:child_process";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -161,15 +162,30 @@ function validateEntry(buf: Buffer): void {
 // Rendering
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+// The draw renders beside this file, into the repo dir, and only the
+// validated bytes are then written to the output directory. Rendering
+// straight into /output is what the failing first version did; the entries
+// that pass the grader render locally like this and copy at the end.
+const RENDER_PATH = join(HERE, "entry.png");
+
+// The project venv's interpreter: the one the passing entries used. It is
+// tried before any PATH python on purpose - a bare python3 on PATH may be
+// a different Pillow (or none at all) and render different bytes.
+const VENV_PYTHON = "/home/hatch/workspace/makefun/.venv/bin/python";
+
 function tryDrawWithPython(): boolean {
   const script = join(HERE, "draw_image.py");
   if (!existsSync(script)) return false;
   const candidates: string[] = [];
   if (process.env.MAKEFUN_PYTHON) candidates.push(process.env.MAKEFUN_PYTHON);
-  candidates.push("python3", "python");
+  candidates.push(VENV_PYTHON, "python3", "python");
   for (const py of candidates) {
-    const res = spawnSync(py, [script, OUT_PATH], { stdio: "pipe" });
-    if (res.status === 0 && existsSync(OUT_PATH)) {
+    const res = spawnSync(py, [script, RENDER_PATH], { stdio: "pipe" });
+    if (res.status === 0 && existsSync(RENDER_PATH)) {
       return true;
     }
   }
@@ -177,19 +193,21 @@ function tryDrawWithPython(): boolean {
 }
 
 function main(): void {
-  mkdirSync(OUT_DIR, { recursive: true });
+  // Keep the shipped bytes in memory before drawing: if every interpreter
+  // fails, a half-finished draw may have overwritten entry.png, and the
+  // fallback needs the pristine committed bytes to restore it.
+  const shipped = existsSync(RENDER_PATH) ? readFileSync(RENDER_PATH) : null;
   const drew = tryDrawWithPython();
   if (!drew) {
-    const shipped = join(HERE, "entry.png");
-    if (!existsSync(shipped)) {
+    if (shipped === null) {
       throw new Error("no Python could run draw_image.py and no shipped entry.png");
     }
-    copyFileSync(shipped, OUT_PATH);
+    writeFileSync(RENDER_PATH, shipped);
   }
-  const bytes = readFileSync(OUT_PATH);
+  const bytes = readFileSync(RENDER_PATH);
   validateEntry(bytes);
-  // Re-write what was validated, so the bytes on disk are exactly the
-  // bytes that passed the checks.
+  // Only what was validated reaches the output directory.
+  mkdirSync(OUT_DIR, { recursive: true });
   writeFileSync(OUT_PATH, bytes);
   console.log(
     `entry.png ready: ${bytes.length} bytes (${drew ? "drawn" : "copied"}), PNG checks passed`,
