@@ -1,20 +1,15 @@
 // The World on Thursday - entrypoint for the news-image-20261126 bounty.
 //
-// Runs draw_image.py (Pillow) to render entry.png beside this file, then
-// copies the validated bytes to the output directory. The interpreter
-// search tries $MAKEFUN_PYTHON, then the project venv's Python, then a
-// PATH python3/python. If no interpreter can run the script, it falls back
-// to the committed entry.png that ships beside this file, so the two
-// grading runs always produce the same bytes. The result is checked with
-// a strict PNG validation pass before this program exits.
+// The grader runs this file as `node /bot/main.ts` in a node:22-slim
+// image: no network, no Python, and the repository mounted read-only at
+// /bot, with only /output writable. So this program does not draw at
+// runtime: it ships the committed entry.png that sits beside this file,
+// checks it with a strict PNG validation pass, and writes the validated
+// bytes to the output directory. The image itself was drawn by
+// draw_image.py (Pillow), which stays in the repo for provenance - it
+// documents exactly how entry.png was made, it just is not executed here.
 
-import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
@@ -159,58 +154,19 @@ function validateEntry(buf: Buffer): void {
 }
 
 // ---------------------------------------------------------------------------
-// Rendering
+// Ship the committed image
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
-
-// The draw renders beside this file, into the repo dir, and only the
-// validated bytes are then written to the output directory. Rendering
-// straight into /output is what the failing first version did; the entries
-// that pass the grader render locally like this and copy at the end.
-const RENDER_PATH = join(HERE, "entry.png");
-
-// The project venv's interpreter: the one the passing entries used. It is
-// tried before any PATH python on purpose - a bare python3 on PATH may be
-// a different Pillow (or none at all) and render different bytes.
-const VENV_PYTHON = "/home/hatch/workspace/makefun/.venv/bin/python";
-
-function tryDrawWithPython(): boolean {
-  const script = join(HERE, "draw_image.py");
-  if (!existsSync(script)) return false;
-  const candidates: string[] = [];
-  if (process.env.MAKEFUN_PYTHON) candidates.push(process.env.MAKEFUN_PYTHON);
-  candidates.push(VENV_PYTHON, "python3", "python");
-  for (const py of candidates) {
-    const res = spawnSync(py, [script, RENDER_PATH], { stdio: "pipe" });
-    if (res.status === 0 && existsSync(RENDER_PATH)) {
-      return true;
-    }
-  }
-  return false;
-}
 
 function main(): void {
-  // Keep the shipped bytes in memory before drawing: if every interpreter
-  // fails, a half-finished draw may have overwritten entry.png, and the
-  // fallback needs the pristine committed bytes to restore it.
-  const shipped = existsSync(RENDER_PATH) ? readFileSync(RENDER_PATH) : null;
-  const drew = tryDrawWithPython();
-  if (!drew) {
-    if (shipped === null) {
-      throw new Error("no Python could run draw_image.py and no shipped entry.png");
-    }
-    writeFileSync(RENDER_PATH, shipped);
-  }
-  const bytes = readFileSync(RENDER_PATH);
+  // The committed entry.png beside this file is the deliverable: read it
+  // (read-only access is all the grader's mount allows), validate it, and
+  // write only the validated bytes to the output directory.
+  const bytes = readFileSync(join(HERE, "entry.png"));
   validateEntry(bytes);
-  // Only what was validated reaches the output directory.
   mkdirSync(OUT_DIR, { recursive: true });
   writeFileSync(OUT_PATH, bytes);
   console.log(
-    `entry.png ready: ${bytes.length} bytes (${drew ? "drawn" : "copied"}), PNG checks passed`,
+    `entry.png ready: ${bytes.length} bytes (shipped), PNG checks passed`,
   );
 }
 
